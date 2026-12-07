@@ -4,6 +4,7 @@ import { consumeLastCapturedError } from "./lib/error-capture";
 import { cmsConfig } from "./lib/cms/fetch.server";
 import { findRedirect } from "./lib/cms/redirects.server";
 import { renderErrorPage } from "./lib/error-page";
+import { PREVIEW_TOKEN } from "./lib/preview";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -58,6 +59,12 @@ async function redirectFor(request: Request): Promise<Response | null> {
   if (request.method !== "GET" && request.method !== "HEAD") return null;
   const url = new URL(request.url);
   if (isTechnicalPath(url.pathname)) return null;
+  // Aperçu depuis l'admin : on affiche la page demandée, même si son adresse est redirigée.
+  if (isPreview(request)) {
+    return url.pathname.endsWith("/")
+      ? null
+      : Response.redirect(new URL(`${url.pathname}/${url.search}`, url), 301);
+  }
   try {
     const redirect = await findRedirect(url.pathname);
     if (redirect) {
@@ -73,11 +80,21 @@ async function redirectFor(request: Request): Promise<Response | null> {
   return null;
 }
 
-/** Adresse provisoire (NOINDEX=true) : chaque réponse demande aux moteurs de ne pas indexer. */
-function withNoindex(response: Response): Response {
-  if (!cmsConfig().noindex) return response;
+/** Page ouverte depuis l'admin avec un jeton d'aperçu (?preview=…). */
+function isPreview(request: Request): boolean {
+  const token = new URL(request.url).searchParams.get("preview");
+  return Boolean(token && PREVIEW_TOKEN.test(token));
+}
+
+/**
+ * Adresse provisoire (NOINDEX=true) : chaque réponse demande aux moteurs de ne pas indexer.
+ * Aperçu : ni indexation ni mise en cache (brouillon).
+ */
+function withNoindex(response: Response, preview: boolean): Response {
+  if (!cmsConfig().noindex && !preview) return response;
   const headers = new Headers(response.headers);
   headers.set("x-robots-tag", "noindex, nofollow");
+  if (preview) headers.set("cache-control", "private, no-store");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
@@ -87,7 +104,7 @@ function withNoindex(response: Response): Response {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
-    return withNoindex(await handle(request, env, ctx));
+    return withNoindex(await handle(request, env, ctx), isPreview(request));
   },
 };
 

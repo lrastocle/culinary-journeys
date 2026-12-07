@@ -11,6 +11,7 @@ import type { Activity } from "@/lib/cms/types";
 import { isPopulated } from "@/lib/cms/types";
 import { getDict, useLang } from "@/lib/i18n";
 import { sectionAlternates, sectionPath, type Alternates, type Lang } from "@/lib/paths";
+import { previewSearch, type PreviewSearch } from "@/lib/preview";
 import { buildHead, imageUrl, siteFrom } from "@/lib/seo";
 import { theme, useSection } from "@/lib/site";
 
@@ -65,8 +66,12 @@ const isoDuration = (duration?: string | null) => {
 type ActivityData = { activity: Activity; alternates: Alternates };
 
 export const activityRoute = (lang: Lang) => ({
-  loader: async ({ params }: { params: { slug: string } }) => {
-    const data = await getActivity({ data: { lang, slug: params.slug } }).catch(() => null);
+  validateSearch: previewSearch,
+  loaderDeps: ({ search }: { search: PreviewSearch }): PreviewSearch => search,
+  loader: async ({ params, deps }: { params: { slug: string }; deps: PreviewSearch }) => {
+    const data = await getActivity({
+      data: { lang, slug: params.slug, preview: deps.preview },
+    }).catch(() => null);
     if (!data) throw notFound();
     return data;
   },

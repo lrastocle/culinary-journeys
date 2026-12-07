@@ -28,6 +28,14 @@ site au plus tard après `CMS_CACHE_SECONDS` (60 s).
 Les anciennes adresses sont redirigées (301) selon les redirections de l'admin ; une adresse
 sans `/` final est redirigée vers la même avec `/`.
 
+## Aperçu des brouillons
+
+Les boutons **Aperçu** et **Aperçu en direct** de l'admin ouvrent l'accueil, les pages, articles, activités
+et produits avec `?preview=<jeton>`. Le site renvoie ce jeton à l'admin (`/api/preview`), qui le vérifie et
+renvoie le brouillon : aucun secret côté site. En aperçu, la page porte un bandeau, n'est ni mise en cache
+ni indexée, et se recharge à chaque enregistrement dans l'aperçu en direct (`src/components/PreviewBar.tsx`).
+Côté admin, l'adresse du site se règle avec `PREVIEW_SITE_URLS` (ex. `tete-dwet=https://….netlify.app`).
+
 ## Développement
 
 ```bash

@@ -13,6 +13,7 @@ import { useEffect, type ReactNode } from "react";
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Header } from "@/components/Header";
+import { PreviewBar } from "@/components/PreviewBar";
 import { Footer } from "@/components/Footer";
 import { SiteLink } from "@/components/SiteLink";
 import { getSite } from "@/lib/cms/api";
@@ -132,6 +133,7 @@ function RootComponent() {
         {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
         <Outlet />
         <Footer />
+        <PreviewBar />
       </QueryClientProvider>
     </SiteContext.Provider>
   );

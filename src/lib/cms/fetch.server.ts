@@ -90,3 +90,33 @@ export const cmsPost = async <T>(path: string, body: unknown): Promise<T> => {
   if (!res.ok) throw new CmsError(`Admin ${path} : HTTP ${res.status}`, res.status);
   return (await res.json()) as T;
 };
+
+/**
+ * Aperçu : dernière version enregistrée (brouillon compris) du contenu désigné par un
+ * jeton de l'admin, s'il appartient à ce site. Jamais mis en cache ; null si le jeton a
+ * expiré ou si l'admin ne répond pas (la version publiée est alors affichée).
+ */
+export const cmsPreview = async <T>(
+  token: string,
+  options: { lang: "fr" | "en"; depth?: number },
+): Promise<T | null> => {
+  const { url, site } = cmsConfig();
+  const query = encode({
+    token,
+    site,
+    depth: options.depth ?? 2,
+    locale: options.lang,
+    ...(options.lang === "en" ? { "fallback-locale": "none" } : {}),
+  }).join("&");
+  try {
+    const res = await fetch(`${url}/api/preview?${query}`, {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    return res.ok ? ((await res.json()) as T) : null;
+  } catch (error) {
+    console.error(error);
+    return null;
+  }
+};

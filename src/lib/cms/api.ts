@@ -10,8 +10,9 @@ import { createServerFn } from "@tanstack/react-start";
 
 import type { Alternates, ContentCollection, Lang } from "@/lib/paths";
 import { docPath } from "@/lib/paths";
+import { asPreview, previewOf } from "@/lib/preview";
 
-import { cmsConfig, cmsFetch, cmsPost } from "./fetch.server";
+import { cmsConfig, cmsFetch, cmsPost, cmsPreview } from "./fetch.server";
 import type {
   Activity,
   Form,
@@ -94,6 +95,10 @@ const alternatesOf = async (
     en: slug["en"] && title["en"] ? docPath(collection, slug["en"], "en") : null,
   };
 };
+
+/** En aperçu, un brouillon jamais publié n'a pas encore d'adresse publique. */
+const previewAlternates = (load: Promise<Alternates>) =>
+  load.catch((): Alternates => ({ fr: null, en: null }));
 
 /** Produits affichables aujourd'hui (dates d'affichage vides = toujours). */
 const visibleProductsWhere = () => {
@@ -200,6 +205,8 @@ const loadBlockData = async (blocks: PageBlock[], lang: Lang) => {
 export type HomeData = {
   /** Page d'accueil composée dans l'admin (choisie dans les réglages et publiée). */
   page: Page | null;
+  /** Aperçu demandé : le brouillon a-t-il été chargé ? */
+  preview?: boolean;
   blockData: Record<string, BlockData>;
   alternates: Alternates;
   /** Sans page d'accueil publiée : la liste des expériences. */
@@ -207,42 +214,86 @@ export type HomeData = {
 };
 
 export const getHome = createServerFn({ method: "GET" })
-  .validator((input: { lang: Lang }) => ({ lang: asLang(input?.lang) }))
-  .handler(async ({ data: { lang } }): Promise<HomeData> => {
+  .validator((input: { lang: Lang; preview?: string | undefined }) => ({
+    lang: asLang(input?.lang),
+    preview: asPreview(input?.preview),
+  }))
+  .handler(async ({ data: { lang, preview } }): Promise<HomeData> => {
     const alternates: Alternates = { fr: "/", en: "/en/" };
+    if (preview) {
+      const token = previewOf(preview, "pages");
+      const draft = token ? await cmsPreview<Page>(token, { lang }) : null;
+      if (draft) {
+        return {
+          page: draft,
+          blockData: await loadBlockData(draft.layout || [], lang),
+          alternates,
+          activities: [],
+          preview: true,
+        };
+      }
+    }
     const settings = await getSettings(lang);
     const homeID = settings?.homePage && (isPopulated(settings.homePage) ? settings.homePage.id : settings.homePage);
     const page = homeID
       ? (await find<Page>("pages", lang, { where: [{ id: { equals: homeID } }], depth: 2, limit: 1 })).docs[0] ?? null
       : null;
+    const previewState = preview ? { preview: false } : {};
     if (page?.layout?.length) {
-      return { page, blockData: await loadBlockData(page.layout, lang), alternates, activities: [] };
+      return {
+        page,
+        blockData: await loadBlockData(page.layout, lang),
+        alternates,
+        activities: [],
+        ...previewState,
+      };
     }
     const activities = await find<Activity>("activities", lang, { sort: "order" });
-    return { page: null, blockData: {}, alternates, activities: activities.docs };
+    return { page: null, blockData: {}, alternates, activities: activities.docs, ...previewState };
   });
 
 // ─── Pages et articles (à la racine du site) ───────────────────────────────
 
+/** Aperçu demandé : le brouillon a-t-il été chargé ? */
+type PreviewState = { preview?: boolean };
+
 export type ContentData =
-  | { kind: "page"; page: Page; blockData: Record<string, BlockData>; alternates: Alternates }
-  | { kind: "post"; post: Post; related: Post[]; alternates: Alternates };
+  | ({
+      kind: "page";
+      page: Page;
+      blockData: Record<string, BlockData>;
+      alternates: Alternates;
+    } & PreviewState)
+  | ({ kind: "post"; post: Post; related: Post[]; alternates: Alternates } & PreviewState);
 
 export const getContent = createServerFn({ method: "GET" })
-  .validator((input: { lang: Lang; slug: string }) => ({ lang: asLang(input?.lang), slug: asSlug(input?.slug) }))
-  .handler(async ({ data: { lang, slug } }): Promise<ContentData | null> => {
+  .validator((input: { lang: Lang; slug: string; preview?: string | undefined }) => ({
+    lang: asLang(input?.lang),
+    slug: asSlug(input?.slug),
+    preview: asPreview(input?.preview),
+  }))
+  .handler(async ({ data: { lang, slug, preview } }): Promise<ContentData | null> => {
+    const token = previewOf(preview, "pages", "posts");
+    const draft = token ? await cmsPreview<Page | Post>(token, { lang }) : null;
+    const previewState = preview ? { preview: Boolean(draft) } : {};
+    const draftPage = draft && token?.startsWith("pages.") ? (draft as Page) : null;
+    const draftPost = draft && token?.startsWith("posts.") ? (draft as Post) : null;
+
     const where = [{ slug: { equals: slug } }];
-    const [pages, posts] = await Promise.all([
-      find<Page>("pages", lang, { where, depth: 2, limit: 1 }),
-      find<Post>("posts", lang, { where, depth: 2, limit: 1 }),
-    ]);
+    const [pages, posts] = draft
+      ? [{ docs: draftPage ? [draftPage] : [] }, { docs: draftPost ? [draftPost] : [] }]
+      : await Promise.all([
+          find<Page>("pages", lang, { where, depth: 2, limit: 1 }),
+          find<Post>("posts", lang, { where, depth: 2, limit: 1 }),
+        ]);
     const page = pages.docs[0];
     if (page) {
       return {
         kind: "page",
         page,
         blockData: await loadBlockData(page.layout || [], lang),
-        alternates: await alternatesOf("pages", page.id),
+        alternates: await previewAlternates(alternatesOf("pages", page.id)),
+        ...previewState,
       };
     }
     const post = posts.docs[0];
@@ -256,9 +307,9 @@ export const getContent = createServerFn({ method: "GET" })
             limit: 3,
           })
         : Promise.resolve({ docs: [] as Post[] }),
-      alternatesOf("posts", post.id),
+      previewAlternates(alternatesOf("posts", post.id)),
     ]);
-    return { kind: "post", post, related: related.docs, alternates };
+    return { kind: "post", post, related: related.docs, alternates, ...previewState };
   });
 
 // ─── Blog, catégories, étiquettes ──────────────────────────────────────────
@@ -303,13 +354,23 @@ export const getActivities = createServerFn({ method: "GET" })
   .handler(async ({ data: { lang } }) => (await find<Activity>("activities", lang, { sort: "order" })).docs);
 
 export const getActivity = createServerFn({ method: "GET" })
-  .validator((input: { lang: Lang; slug: string }) => ({ lang: asLang(input?.lang), slug: asSlug(input?.slug) }))
-  .handler(async ({ data: { lang, slug } }) => {
-    const activity = (
-      await find<Activity>("activities", lang, { where: [{ slug: { equals: slug } }], depth: 2, limit: 1 })
-    ).docs[0];
+  .validator((input: { lang: Lang; slug: string; preview?: string | undefined }) => ({
+    lang: asLang(input?.lang),
+    slug: asSlug(input?.slug),
+    preview: asPreview(input?.preview),
+  }))
+  .handler(async ({ data: { lang, slug, preview } }) => {
+    const token = previewOf(preview, "activities");
+    const draft = token ? await cmsPreview<Activity>(token, { lang }) : null;
+    const activity =
+      draft ??
+      (await find<Activity>("activities", lang, { where: [{ slug: { equals: slug } }], depth: 2, limit: 1 })).docs[0];
     if (!activity) return null;
-    return { activity, alternates: await alternatesOf("activities", activity.id) };
+    return {
+      activity,
+      alternates: await previewAlternates(alternatesOf("activities", activity.id)),
+      ...(preview ? { preview: Boolean(draft) } : {}),
+    };
   });
 
 export const getProducts = createServerFn({ method: "GET" })
@@ -320,17 +381,30 @@ export const getProducts = createServerFn({ method: "GET" })
   );
 
 export const getProduct = createServerFn({ method: "GET" })
-  .validator((input: { lang: Lang; slug: string }) => ({ lang: asLang(input?.lang), slug: asSlug(input?.slug) }))
-  .handler(async ({ data: { lang, slug } }) => {
-    const product = (
-      await find<Product>("products", lang, {
-        where: [{ slug: { equals: slug } }, ...visibleProductsWhere()],
-        depth: 2,
-        limit: 1,
-      })
-    ).docs[0];
+  .validator((input: { lang: Lang; slug: string; preview?: string | undefined }) => ({
+    lang: asLang(input?.lang),
+    slug: asSlug(input?.slug),
+    preview: asPreview(input?.preview),
+  }))
+  .handler(async ({ data: { lang, slug, preview } }) => {
+    const token = previewOf(preview, "products");
+    // En aperçu, le produit s'affiche même hors de ses dates d'affichage.
+    const draft = token ? await cmsPreview<Product>(token, { lang }) : null;
+    const product =
+      draft ??
+      (
+        await find<Product>("products", lang, {
+          where: [{ slug: { equals: slug } }, ...visibleProductsWhere()],
+          depth: 2,
+          limit: 1,
+        })
+      ).docs[0];
     if (!product) return null;
-    return { product, alternates: await alternatesOf("products", product.id) };
+    return {
+      product,
+      alternates: await previewAlternates(alternatesOf("products", product.id)),
+      ...(preview ? { preview: Boolean(draft) } : {}),
+    };
   });
 
 // ─── Équipe ────────────────────────────────────────────────────────────────

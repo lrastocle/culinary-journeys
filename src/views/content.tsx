@@ -11,6 +11,7 @@ import type { Post } from "@/lib/cms/types";
 import { isPopulated } from "@/lib/cms/types";
 import { useLang } from "@/lib/i18n";
 import { docPath, sectionPath, type Lang } from "@/lib/paths";
+import { previewSearch, type PreviewSearch } from "@/lib/preview";
 import { buildHead, imageUrl, siteFrom } from "@/lib/seo";
 import { formatDate } from "@/lib/site";
 
@@ -18,8 +19,12 @@ type Matches = Parameters<typeof siteFrom>[0];
 
 /** Page ou article à la racine du site : /<slug>/ et /en/<slug>/. */
 export const contentRoute = (lang: Lang) => ({
-  loader: async ({ params }: { params: { slug: string } }) => {
-    const data = await getContent({ data: { lang, slug: params.slug } }).catch(() => null);
+  validateSearch: previewSearch,
+  loaderDeps: ({ search }: { search: PreviewSearch }): PreviewSearch => search,
+  loader: async ({ params, deps }: { params: { slug: string }; deps: PreviewSearch }) => {
+    const data = await getContent({
+      data: { lang, slug: params.slug, preview: deps.preview },
+    }).catch(() => null);
     if (!data) throw notFound();
     return data;
   },

@@ -4,6 +4,7 @@ import { ActivityCard } from "@/components/cms/Cards";
 import { PageHeader } from "@/components/PageHeader";
 import { useLang } from "@/lib/i18n";
 import type { Lang } from "@/lib/paths";
+import { previewSearch, type PreviewSearch } from "@/lib/preview";
 import { buildHead, localBusinessLd, siteFrom } from "@/lib/seo";
 import { useSite } from "@/lib/site";
 
@@ -11,7 +12,9 @@ type Matches = Parameters<typeof siteFrom>[0];
 
 /** Accueil : page composée dans l'admin, sinon liste des expériences. */
 export const homeRoute = (lang: Lang) => ({
-  loader: () => getHome({ data: { lang } }),
+  validateSearch: previewSearch,
+  loaderDeps: ({ search }: { search: PreviewSearch }): PreviewSearch => search,
+  loader: ({ deps }: { deps: PreviewSearch }) => getHome({ data: { lang, preview: deps.preview } }),
   head: ({ loaderData, matches }: { loaderData?: HomeData; matches: Matches }) => {
     const site = siteFrom(matches);
     const siteName = site.settings?.siteName || "Tété Dwèt";
